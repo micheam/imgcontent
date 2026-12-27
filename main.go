@@ -35,6 +35,7 @@ func main() {
 	}
 	app.Commands = []cli.Command{
 		uploadCmd,
+		removeCmd,
 	}
 
 	err := app.Run(os.Args)
@@ -85,11 +86,11 @@ var uploadCmd = cli.Command{
 
 		// init contentWriter
 		// TODO(michema): spec conf from file
-		os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", os.Getenv("IMGCONTENT_GCS_CREDENTIALS"))
-		client, err := storage.NewClient(ctx)
+		client, err := newStorageClient(ctx)
 		if err != nil {
-			log.Fatalf("Failed to create client: %v", err)
+			return err
 		}
+		defer client.Close()
 
 		bucketName := os.Getenv("IMGCONTENT_GCS_BUCKET")
 		contentWriter := GCPContentRepository{
@@ -136,6 +137,44 @@ var uploadCmd = cli.Command{
 		}
 
 		return usecase.Handle(ctx, request)
+	},
+}
+
+func newStorageClient(ctx context.Context) (*storage.Client, error) {
+	if err := os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", os.Getenv("IMGCONTENT_GCS_CREDENTIALS")); err != nil {
+		return nil, err
+	}
+	return storage.NewClient(ctx)
+}
+
+var removeCmd = cli.Command{
+	Name:      "remove",
+	Usage:     "remove one uploaded image by its URL",
+	ArgsUsage: "<upload-url>",
+	Flags: []cli.Flag{
+		cli.BoolFlag{Name: "yes", Usage: "Confirm removal of the specified image"},
+	},
+	Action: func(c *cli.Context) error {
+		if c.NArg() != 1 {
+			return fmt.Errorf("expected exactly one upload URL")
+		}
+		bucket := os.Getenv("IMGCONTENT_GCS_BUCKET")
+		path, err := uploadedPath(bucket, c.Args().First())
+		if err != nil {
+			return err
+		}
+		if !c.Bool("yes") {
+			return fmt.Errorf("use --yes to confirm removal of %s", c.Args().First())
+		}
+
+		ctx := context.Background()
+		client, err := newStorageClient(ctx)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		repo := GCPContentRepository{BucketName: bucket, Client: client}
+		return repo.Remove(ctx, path)
 	},
 }
 
